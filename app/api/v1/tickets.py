@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_llm_client
 from app.api.v1.workspaces import get_owned_workspace
 from app.core.config import settings
 from app.core.database import get_db
@@ -13,6 +13,7 @@ from app.models import AuditLog, Ticket, User
 from app.schemas.ticket import TicketCreate, TicketResponse, TicketUpdate
 from app.schemas.triage import TicketTriageResult
 from app.services.triage import classify_ticket
+
 
 router = APIRouter(prefix="/tickets", tags=["Tickets"])
 
@@ -90,24 +91,47 @@ async def update_ticket(ticket_id: UUID, payload: TicketUpdate,
 
 
 @router.post("/{ticket_id}/triage", response_model=TicketTriageResult)
-async def triage_ticket(ticket_id: UUID, request: Request,
-                        db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def triage_ticket(
+    ticket_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    llm_client=Depends(get_llm_client),
+):
     ticket = await db.scalar(select(Ticket).where(
-        Ticket.id == ticket_id, Ticket.organization_id == user.organization_id))
+        Ticket.id == ticket_id,
+        Ticket.organization_id == user.organization_id
+    ))
+
     if ticket is None:
         raise HTTPException(404, "Ticket not found")
+
     try:
-        result = await classify_ticket(request.app.state.llm_client, settings.GROQ_MODEL,
-                                       ticket.subject, ticket.description)
+        result = await classify_ticket(
+            llm_client,
+            settings.GROQ_MODEL,
+            ticket.subject,
+            ticket.description,
+        )
+
     except ProviderRateLimitError as exc:
         raise HTTPException(429, str(exc)) from exc
+
     except ProviderTimeoutError as exc:
         raise HTTPException(504, str(exc)) from exc
+
     except ProviderError as exc:
         raise HTTPException(503, str(exc)) from exc
+
     ticket.triage = result.model_dump()
-    db.add(AuditLog(organization_id=user.organization_id, actor_user_id=user.id,
-                    action="ticket.triaged", resource_type="ticket",
-                    resource_id=str(ticket.id), details={"intent": result.intent}))
+
+    db.add(AuditLog(
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="ticket.triaged",
+        resource_type="ticket",
+        resource_id=str(ticket.id),
+        details={"intent": result.intent},
+    ))
+
     await db.commit()
     return result

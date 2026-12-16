@@ -1,12 +1,13 @@
 from uuid import UUID
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models import User
+from groq import AsyncGroq
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -39,3 +40,10 @@ def require_roles(*roles: str):
             raise HTTPException(status_code=403, detail="Insufficient role permissions")
         return user
     return dependency
+
+
+
+
+
+def get_llm_client(request: Request) -> AsyncGroq | None:
+    return request.app.state.llm_client
