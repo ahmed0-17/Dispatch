@@ -1,9 +1,9 @@
 import logging
-import os
+from app.core.config import settings
 
 
 def configure_logging() -> None:
-    level = os.getenv("LOG_LEVEL", "INFO").upper()
+    level = settings.LOG_LEVEL
     logging.basicConfig(
         level=level,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
